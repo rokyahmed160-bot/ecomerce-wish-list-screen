@@ -11,7 +11,7 @@ export class AppError extends Error {
   constructor(
     message: string,
     public readonly code: AppErrorCode,
-    public readonly statusCode?: number
+    public readonly statusCode?: number,
   ) {
     super(message);
     this.name = 'AppError';
@@ -23,34 +23,34 @@ export class AppError extends Error {
       return new AppError(
         serverMessage || 'Unauthorized. Please provide a valid Route API token.',
         'UNAUTHORIZED',
-        statusCode
+        statusCode,
       );
     }
     if (statusCode === 404) {
       return new AppError(
         serverMessage || 'Wishlist resource not found.',
         'NOT_FOUND',
-        404
+        404,
       );
     }
     if (statusCode === 400 || statusCode === 422) {
       return new AppError(
         serverMessage || 'Invalid request data received from server.',
         'VALIDATION_ERROR',
-        statusCode
+        statusCode,
       );
     }
     if (statusCode >= 500) {
       return new AppError(
         serverMessage || 'Server error. Please try again later.',
         'SERVER_ERROR',
-        statusCode
+        statusCode,
       );
     }
     return new AppError(
       serverMessage || 'An unexpected request error occurred.',
       'UNKNOWN',
-      statusCode
+      statusCode,
     );
   }
 }

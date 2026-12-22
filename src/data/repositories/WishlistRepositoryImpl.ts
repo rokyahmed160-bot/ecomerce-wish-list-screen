@@ -1,6 +1,6 @@
-import { WishlistItem } from '../../domain/entities/WishlistItem';
-import { WishlistRepository } from '../../domain/repositories/WishlistRepository';
-import { WishlistApiDataSource } from '../datasources/WishlistApiDataSource';
+import type {WishlistItem} from '../../domain/entities/WishlistItem';
+import type {WishlistRepository} from '../../domain/repositories/WishlistRepository';
+import type {WishlistApiDataSource} from '../datasources/WishlistApiDataSource';
 
 export class WishlistRepositoryImpl implements WishlistRepository {
   constructor(private readonly dataSource: WishlistApiDataSource) {}

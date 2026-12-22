@@ -1,24 +1,28 @@
-import { useCallback, useMemo, useState } from 'react';
+import React, {useCallback, useMemo, useState} from 'react';
+import {StatusBar} from 'react-native';
+import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {
   WishlistApiConfig,
   WishlistApiDataSource,
 } from './data/datasources/WishlistApiDataSource';
-import { WishlistRepositoryImpl } from './data/repositories/WishlistRepositoryImpl';
-import { WishlistItem } from './domain/entities/WishlistItem';
-import { WishlistScreen } from './presentation/components/WishlistScreen';
+import {WishlistRepositoryImpl} from './data/repositories/WishlistRepositoryImpl';
+import type {WishlistItem} from './domain/entities/WishlistItem';
+import {WishlistScreen} from './presentation/components/WishlistScreen';
 
 const INITIAL_CONFIG: WishlistApiConfig = {
-  mode: import.meta.env.VITE_ROUTE_API_TOKEN ? 'live' : 'demo',
-  baseUrl: import.meta.env.VITE_API_BASE_URL || 'https://ecommerce.routemisr.com/api/v1',
-  token: import.meta.env.VITE_ROUTE_API_TOKEN || '',
+  mode: 'demo',
+  baseUrl: 'https://ecommerce.routemisr.com/api/v1',
+  token: '',
   simulatedError: 'NONE',
 };
 
-export function App() {
-  const [apiConfig, setApiConfig] = useState<WishlistApiConfig>(INITIAL_CONFIG);
+function App(): React.JSX.Element {
+  const [apiConfig, setApiConfig] =
+    useState<WishlistApiConfig>(INITIAL_CONFIG);
   const [version, setVersion] = useState(0);
 
-  const { dataSource, repository } = useMemo(() => {
+  const {dataSource, repository} = useMemo(() => {
+    void version;
     const ds = new WishlistApiDataSource(apiConfig);
     return {
       dataSource: ds,
@@ -28,23 +32,26 @@ export function App() {
 
   const handleApplyConfig = useCallback((next: WishlistApiConfig) => {
     setApiConfig(next);
-    setVersion((v) => v + 1);
+    setVersion(v => v + 1);
   }, []);
 
   const handleRestoreDemoItem = useCallback(
     (item: WishlistItem, index: number) => {
       dataSource.restoreLocalItem(item, index);
     },
-    [dataSource]
+    [dataSource],
   );
 
   return (
-    <WishlistScreen
-      repository={repository}
-      apiConfig={apiConfig}
-      onApplyApiConfig={handleApplyConfig}
-      onRestoreDemoItem={handleRestoreDemoItem}
-    />
+    <SafeAreaProvider>
+      <StatusBar barStyle="dark-content" />
+      <WishlistScreen
+        repository={repository}
+        apiConfig={apiConfig}
+        onApplyApiConfig={handleApplyConfig}
+        onRestoreDemoItem={handleRestoreDemoItem}
+      />
+    </SafeAreaProvider>
   );
 }
 

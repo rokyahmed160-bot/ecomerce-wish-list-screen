@@ -1,4 +1,4 @@
-import { WishlistItem } from '../entities/WishlistItem';
+import type {WishlistItem} from '../entities/WishlistItem';
 
 export interface WishlistRepository {
   getWishlist(): Promise<WishlistItem[]>;

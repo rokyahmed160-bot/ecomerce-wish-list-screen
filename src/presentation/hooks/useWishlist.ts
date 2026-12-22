@@ -1,21 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { WishlistItem } from '../../domain/entities/WishlistItem';
-import { WishlistRepository } from '../../domain/repositories/WishlistRepository';
-import { AppError } from '../../domain/errors/AppError';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import type {WishlistItem} from '../../domain/entities/WishlistItem';
+import type {WishlistRepository} from '../../domain/repositories/WishlistRepository';
+import {AppError} from '../../domain/errors/AppError';
 
 export interface WishlistToast {
   id: number;
   message: string;
   tone: 'info' | 'success' | 'error';
-  undoItem?: { item: WishlistItem; index: number };
+  undoItem?: {item: WishlistItem; index: number};
 }
 
 export function useWishlist(
   repository: WishlistRepository,
-  onRestoreItem?: (item: WishlistItem, index: number) => void
+  onRestoreItem?: (item: WishlistItem, index: number) => void,
 ) {
   const [items, setItems] = useState<WishlistItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<AppError | null>(null);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [addedIds, setAddedIds] = useState<Set<string>>(new Set());
@@ -23,62 +24,84 @@ export function useWishlist(
   const [cartCount, setCartCount] = useState<number>(0);
   const [toast, setToast] = useState<WishlistToast | null>(null);
 
-  const toastTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const addedTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const mountedRef = useRef(true);
+
+  const clearToastTimer = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
 
   const showToast = useCallback(
     (
       message: string,
       tone: WishlistToast['tone'],
-      undoItem?: { item: WishlistItem; index: number }
+      undoItem?: {item: WishlistItem; index: number},
     ) => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-      setToast({ id: Date.now(), message, tone, undoItem });
-      toastTimerRef.current = window.setTimeout(() => {
-        setToast(null);
+      clearToastTimer();
+      setToast({id: Date.now(), message, tone, undoItem});
+      toastTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) {
+          setToast(null);
+        }
         toastTimerRef.current = null;
       }, 3200);
     },
-    []
+    [clearToastTimer],
   );
 
   const dismissToast = useCallback(() => {
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
+    clearToastTimer();
     setToast(null);
-  }, []);
+  }, [clearToastTimer]);
 
-  const loadWishlist = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const data = await repository.getWishlist();
-      setItems(data);
-    } catch (err) {
-      setError(
-        err instanceof AppError
-          ? err
-          : new AppError('Failed to load wishlist.', 'UNKNOWN')
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, [repository]);
+  const loadWishlist = useCallback(
+    async (refresh = false) => {
+      if (refresh) {
+        setIsRefreshing(true);
+      } else {
+        setIsLoading(true);
+      }
+      setError(null);
+      try {
+        const data = await repository.getWishlist();
+        if (mountedRef.current) {
+          setItems(data);
+        }
+      } catch (err) {
+        if (mountedRef.current) {
+          setError(
+            err instanceof AppError
+              ? err
+              : new AppError('Failed to load wishlist.', 'UNKNOWN'),
+          );
+        }
+      } finally {
+        if (mountedRef.current) {
+          setIsLoading(false);
+          setIsRefreshing(false);
+        }
+      }
+    },
+    [repository],
+  );
 
   useEffect(() => {
-    void loadWishlist();
+    mountedRef.current = true;
+    void loadWishlist(false);
     return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
+      mountedRef.current = false;
+      clearToastTimer();
+      addedTimersRef.current.forEach(timer => clearTimeout(timer));
+      addedTimersRef.current = [];
     };
-  }, [loadWishlist]);
+  }, [loadWishlist, clearToastTimer]);
 
   const setItemBusy = (productId: string, busy: boolean) => {
-    setBusyIds((prev) => {
+    setBusyIds(prev => {
       const next = new Set(prev);
       if (busy) {
         next.add(productId);
@@ -90,35 +113,50 @@ export function useWishlist(
   };
 
   const removeItem = async (productId: string) => {
-    const index = items.findIndex((item) => item.productId === productId);
+    const index = items.findIndex(item => item.productId === productId);
     const removedItem = index >= 0 ? items[index] : undefined;
-    if (!removedItem) return;
+    if (!removedItem) {
+      return;
+    }
 
     const previous = items;
     setItemBusy(productId, true);
-    setItems((prev) => prev.filter((item) => item.productId !== productId));
+    setItems(prev => prev.filter(item => item.productId !== productId));
 
     try {
       await repository.removeFromWishlist(productId);
-      showToast(`Removed ${removedItem.title}`, 'info', { item: removedItem, index });
+      if (mountedRef.current) {
+        showToast(`Removed ${removedItem.title}`, 'info', {
+          item: removedItem,
+          index,
+        });
+      }
     } catch (err) {
-      setItems(previous); // Rollback on failure
-      const appErr =
-        err instanceof AppError
-          ? err
-          : new AppError('Could not remove item.', 'UNKNOWN');
-      showToast(appErr.message, 'error');
+      if (mountedRef.current) {
+        setItems(previous);
+        const appErr =
+          err instanceof AppError
+            ? err
+            : new AppError('Could not remove item.', 'UNKNOWN');
+        showToast(appErr.message, 'error');
+      }
     } finally {
-      setItemBusy(productId, false);
+      if (mountedRef.current) {
+        setItemBusy(productId, false);
+      }
     }
   };
 
   const undoRemove = () => {
-    if (!toast?.undoItem) return;
-    const { item, index } = toast.undoItem;
+    if (!toast?.undoItem) {
+      return;
+    }
+    const {item, index} = toast.undoItem;
     onRestoreItem?.(item, index);
-    setItems((prev) => {
-      if (prev.some((entry) => entry.productId === item.productId)) return prev;
+    setItems(prev => {
+      if (prev.some(entry => entry.productId === item.productId)) {
+        return prev;
+      }
       const copy = [...prev];
       copy.splice(Math.min(index, copy.length), 0, item);
       return copy;
@@ -127,46 +165,61 @@ export function useWishlist(
   };
 
   const moveToCart = async (productId: string) => {
-    const target = items.find((item) => item.productId === productId);
-    if (!target) return;
+    const target = items.find(item => item.productId === productId);
+    if (!target) {
+      return;
+    }
 
     setItemBusy(productId, true);
     try {
       await repository.moveToCart(productId);
-      setCartCount((prev) => prev + 1);
-      setAddedIds((prev) => {
+      if (!mountedRef.current) {
+        return;
+      }
+      setCartCount(prev => prev + 1);
+      setAddedIds(prev => {
         const next = new Set(prev);
         next.add(productId);
         return next;
       });
       showToast(`${target.title} added to cart`, 'success');
 
-      window.setTimeout(() => {
-        setAddedIds((prev) => {
+      const timer = setTimeout(() => {
+        if (!mountedRef.current) {
+          return;
+        }
+        setAddedIds(prev => {
           const next = new Set(prev);
           next.delete(productId);
           return next;
         });
-        setItems((prev) => prev.filter((item) => item.productId !== productId));
+        setItems(prev => prev.filter(item => item.productId !== productId));
       }, 900);
+      addedTimersRef.current.push(timer);
     } catch (err) {
-      const appErr =
-        err instanceof AppError
-          ? err
-          : new AppError('Could not move item to cart.', 'UNKNOWN');
-      showToast(appErr.message, 'error');
+      if (mountedRef.current) {
+        const appErr =
+          err instanceof AppError
+            ? err
+            : new AppError('Could not move item to cart.', 'UNKNOWN');
+        showToast(appErr.message, 'error');
+      }
     } finally {
-      setItemBusy(productId, false);
+      if (mountedRef.current) {
+        setItemBusy(productId, false);
+      }
     }
   };
 
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return items;
+    if (!query) {
+      return items;
+    }
     return items.filter(
-      (item) =>
+      item =>
         item.title.toLowerCase().includes(query) ||
-        item.colorLabel.toLowerCase().includes(query)
+        item.colorLabel.toLowerCase().includes(query),
     );
   }, [items, searchQuery]);
 
@@ -174,6 +227,7 @@ export function useWishlist(
     items,
     filteredItems,
     isLoading,
+    isRefreshing,
     error,
     busyIds,
     addedIds,
@@ -181,7 +235,8 @@ export function useWishlist(
     cartCount,
     toast,
     setSearchQuery,
-    reload: loadWishlist,
+    reload: () => loadWishlist(false),
+    refresh: () => loadWishlist(true),
     removeItem,
     undoRemove,
     moveToCart,

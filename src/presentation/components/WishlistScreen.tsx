@@ -1,21 +1,36 @@
-import React, { useState } from 'react';
-import { WishlistItem } from '../../domain/entities/WishlistItem';
-import { WishlistRepository } from '../../domain/repositories/WishlistRepository';
+import React, {useState} from 'react';
 import {
+  FlatList,
+  Platform,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import type {WishlistItem} from '../../domain/entities/WishlistItem';
+import type {WishlistRepository} from '../../domain/repositories/WishlistRepository';
+import type {
   DataSourceMode,
   SimulatedError,
   WishlistApiConfig,
 } from '../../data/datasources/WishlistApiDataSource';
-import { useWishlist } from '../hooks/useWishlist';
-import routeLogoSvg from '../../assets/route-logo.svg';
-import iconSearchSvg from '../../assets/icon-search.svg';
-import iconCartSvg from '../../assets/icon-cart.svg';
-import heartActiveSvg from '../../assets/heart-active.svg';
-import navActiveBgSvg from '../../assets/nav-active-bg.svg';
-import navHomeSvg from '../../assets/nav-home.svg';
-import navCategorySvg from '../../assets/nav-category.svg';
-import navHeartSvg from '../../assets/nav-heart.svg';
-import navUserSvg from '../../assets/nav-user.svg';
+import {useWishlist} from '../hooks/useWishlist';
+import {Colors} from '../theme/colors';
+import {ApiSettingsModal} from './ApiSettingsModal';
+import {
+  CartIcon,
+  NavCategoryIcon,
+  NavHeartIcon,
+  NavHomeIcon,
+  NavUserIcon,
+  RouteLogoIcon,
+  SearchIcon,
+} from './icons';
+import {SkeletonCard} from './SkeletonCard';
+import {WishlistCard} from './WishlistCard';
 
 interface WishlistScreenProps {
   repository: WishlistRepository;
@@ -26,20 +41,14 @@ interface WishlistScreenProps {
 
 type NavTab = 'home' | 'categories' | 'wishlist' | 'account';
 
-const ERROR_OPTIONS: Array<{ id: SimulatedError; label: string; hint: string }> = [
-  { id: 'NONE', label: 'No error (Healthy)', hint: 'Loads Figma wishlist items normally' },
-  { id: 'SERVER_ERROR', label: '500 Server Error', hint: 'Shows typed SERVER_ERROR state + Retry' },
-  { id: 'UNAUTHORIZED', label: '401 Unauthorized', hint: 'Shows expired/missing token error' },
-  { id: 'NOT_FOUND', label: '404 Not Found', hint: 'Shows missing resource error' },
-  { id: 'NETWORK_ERROR', label: 'Network Offline', hint: 'Shows connectivity error state' },
-  { id: 'ROLLBACK_ON_DELETE', label: 'Fail on Delete (Rollback)', hint: 'Removes item then restores it on 500' },
+const NAV_TABS: Array<{id: NavTab; label: string}> = [
+  {id: 'home', label: 'Home'},
+  {id: 'categories', label: 'Categories'},
+  {id: 'wishlist', label: 'Wishlist'},
+  {id: 'account', label: 'Account'},
 ];
 
-function formatPrice(amount: number, currency: string): string {
-  return `${currency} ${new Intl.NumberFormat('en-US', {
-    maximumFractionDigits: 0,
-  }).format(amount)}`;
-}
+const Separator = () => <View style={styles.listSeparator} />;
 
 export const WishlistScreen: React.FC<WishlistScreenProps> = ({
   repository,
@@ -47,10 +56,12 @@ export const WishlistScreen: React.FC<WishlistScreenProps> = ({
   onApplyApiConfig,
   onRestoreDemoItem,
 }) => {
+  const insets = useSafeAreaInsets();
   const {
     items,
     filteredItems,
     isLoading,
+    isRefreshing,
     error,
     busyIds,
     addedIds,
@@ -59,6 +70,7 @@ export const WishlistScreen: React.FC<WishlistScreenProps> = ({
     toast,
     setSearchQuery,
     reload,
+    refresh,
     removeItem,
     undoRemove,
     moveToCart,
@@ -70,7 +82,7 @@ export const WishlistScreen: React.FC<WishlistScreenProps> = ({
   const [draftMode, setDraftMode] = useState<DataSourceMode>(apiConfig.mode);
   const [draftToken, setDraftToken] = useState<string>(apiConfig.token ?? '');
   const [draftError, setDraftError] = useState<SimulatedError>(
-    apiConfig.simulatedError ?? 'NONE'
+    apiConfig.simulatedError ?? 'NONE',
   );
 
   const openSettings = () => {
@@ -97,360 +109,517 @@ export const WishlistScreen: React.FC<WishlistScreenProps> = ({
         ? 'Demo · Error'
         : 'Demo API';
 
+  const isLive = apiConfig.mode === 'live';
+
+  const renderNavIcon = (tab: NavTab, active: boolean) => {
+    const color = active ? Colors.main : Colors.white;
+    switch (tab) {
+      case 'home':
+        return <NavHomeIcon size={24} color={color} />;
+      case 'categories':
+        return <NavCategoryIcon size={24} color={color} />;
+      case 'wishlist':
+        return <NavHeartIcon size={24} color={color} />;
+      case 'account':
+        return <NavUserIcon size={24} color={color} />;
+    }
+  };
+
+  const toastBg =
+    toast?.tone === 'success'
+      ? Colors.success
+      : toast?.tone === 'error'
+        ? Colors.error
+        : Colors.toastInfo;
+
   return (
-    <div className="wishlist-page">
-      <div className="wishlist-shell">
-        <header className="wishlist-header">
-          <div className="wishlist-top-row">
-            <img
-              src={routeLogoSvg}
-              alt="Route"
-              className="wishlist-logo"
-              width={66}
-              height={22}
+    <View style={[styles.root, {paddingTop: insets.top}]}>
+      <View style={styles.header}>
+        <View style={styles.topRow}>
+          <RouteLogoIcon width={66} height={23} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Configure API mode or simulate errors"
+            onPress={openSettings}
+            style={[styles.modePill, isLive && styles.modePillLive]}>
+            <View
+              style={[
+                styles.modeDot,
+                {backgroundColor: isLive ? Colors.success : Colors.main},
+              ]}
             />
-            <button
-              type="button"
-              className={`api-mode-pill${apiConfig.mode === 'live' ? ' api-mode-pill--live' : ''}`}
-              onClick={openSettings}
-              aria-label="Configure API mode or simulate errors"
-            >
-              <span className="api-mode-dot" aria-hidden="true" />
+            <Text
+              style={[
+                styles.modePillText,
+                isLive && styles.modePillTextLive,
+              ]}>
               {modeBadgeLabel}
-            </button>
-          </div>
+            </Text>
+          </Pressable>
+        </View>
 
-          <div className="wishlist-search-row">
-            <label className="wishlist-search-box" aria-label="Search wishlist">
-              <img
-                src={iconSearchSvg}
-                alt=""
-                className="wishlist-search-icon"
-                width={24}
-                height={24}
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                className="wishlist-search-input"
-                placeholder="what do you search for?"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-            </label>
+        <View style={styles.searchRow}>
+          <View style={styles.searchBox}>
+            <SearchIcon size={22} color={Colors.main} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="what do you search for?"
+              placeholderTextColor={Colors.textMuted}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              returnKeyType="search"
+              autoCorrect={false}
+              clearButtonMode="while-editing"
+              accessibilityLabel="Search wishlist"
+            />
+            {searchQuery.length > 0 && Platform.OS === 'android' && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+                onPress={() => setSearchQuery('')}
+                hitSlop={8}>
+                <Text style={styles.clearIcon}>×</Text>
+              </Pressable>
+            )}
+          </View>
 
-            <button
-              type="button"
-              className="wishlist-cart-btn"
-              aria-label={`Shopping cart with ${cartCount} items`}
-            >
-              <img src={iconCartSvg} alt="" width={24} height={24} aria-hidden="true" />
-              {cartCount > 0 && <span className="wishlist-cart-badge">{cartCount}</span>}
-            </button>
-          </div>
-        </header>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Shopping cart with ${cartCount} items`}
+            style={styles.cartBtn}>
+            <CartIcon size={24} color={Colors.main} />
+            {cartCount > 0 && (
+              <View style={styles.cartBadge}>
+                <Text style={styles.cartBadgeText}>{cartCount}</Text>
+              </View>
+            )}
+          </Pressable>
+        </View>
+      </View>
 
-        <main className="wishlist-content">
-          {isLoading ? (
-            <div className="wishlist-list" aria-label="Loading wishlist">
-              {[0, 1, 2].map((key) => (
-                <div key={key} className="wishlist-card wishlist-card--skeleton" aria-hidden="true">
-                  <div className="wishlist-thumb shimmer" />
-                  <div className="wishlist-card-body">
-                    <div className="skeleton-bar skeleton-bar--title shimmer" />
-                    <div className="skeleton-bar skeleton-bar--meta shimmer" />
-                    <div className="skeleton-row">
-                      <div className="skeleton-bar skeleton-bar--price shimmer" />
-                      <div className="skeleton-btn shimmer" />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : error ? (
-            <section role="alert" className="wishlist-error-panel">
-              <span className="error-code-badge">
+      <View style={styles.content}>
+        {isLoading ? (
+          <View style={styles.skeletonList} accessibilityLabel="Loading wishlist">
+            <SkeletonCard />
+            <SkeletonCard />
+            <SkeletonCard />
+          </View>
+        ) : error ? (
+          <View style={styles.errorPanel} accessibilityRole="alert">
+            <View style={styles.errorBadge}>
+              <Text style={styles.errorBadgeText}>
                 {error.code}
                 {error.statusCode ? ` · HTTP ${error.statusCode}` : ''}
-              </span>
-              <h2 className="error-panel-title">Could not load wishlist</h2>
-              <p className="error-panel-msg">{error.message}</p>
-              <div className="error-panel-actions">
-                <button
-                  type="button"
-                  onClick={() => void reload()}
-                  className="wishlist-empty-btn"
-                >
-                  Try Again
-                </button>
-                <button
-                  type="button"
-                  onClick={openSettings}
-                  className="error-secondary-btn"
-                >
-                  API Settings
-                </button>
-              </div>
-            </section>
-          ) : items.length === 0 ? (
-            <div className="wishlist-empty">
-              <p className="wishlist-empty-title">Your wishlist is currently empty.</p>
-              <p className="wishlist-empty-sub">Save products you love to see them here.</p>
-              <button
-                type="button"
-                onClick={() => {
-                  onApplyApiConfig({ ...apiConfig });
-                  void reload();
-                }}
-                className="wishlist-empty-btn"
-              >
-                Reload Items
-              </button>
-            </div>
-          ) : filteredItems.length === 0 ? (
-            <div className="wishlist-empty">
-              <p className="wishlist-empty-title">No matching products</p>
-              <p className="wishlist-empty-sub">Try searching with a different keyword.</p>
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="wishlist-empty-btn"
-              >
-                Clear search
-              </button>
-            </div>
-          ) : (
-            <ul className="wishlist-list">
-              {filteredItems.map((item) => {
-                const isBusy = busyIds.has(item.productId);
-                const isAdded = addedIds.has(item.productId);
-                return (
-                  <li key={item.id} className="wishlist-card">
-                    <div className="wishlist-thumb">
-                      <img
-                        src={item.imageUrl}
-                        alt={item.title}
-                        className={`product-image ${item.imageClassName ?? 'product-image--cover'}`}
-                      />
-                    </div>
+              </Text>
+            </View>
+            <Text style={styles.errorTitle}>Could not load wishlist</Text>
+            <Text style={styles.errorMessage}>{error.message}</Text>
+            <View style={styles.errorActions}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void reload()}
+                style={styles.primaryBtn}>
+                <Text style={styles.primaryBtnText}>Try Again</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={openSettings}
+                style={styles.secondaryBtn}>
+                <Text style={styles.secondaryBtnText}>API Settings</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : items.length === 0 ? (
+          <View style={styles.emptyPanel}>
+            <Text style={styles.emptyTitle}>
+              Your wishlist is currently empty.
+            </Text>
+            <Text style={styles.emptySub}>
+              Save products you love to see them here.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                onApplyApiConfig({...apiConfig});
+              }}
+              style={styles.primaryBtn}>
+              <Text style={styles.primaryBtnText}>Reload Items</Text>
+            </Pressable>
+          </View>
+        ) : filteredItems.length === 0 ? (
+          <View style={styles.emptyPanel}>
+            <Text style={styles.emptyTitle}>No matching products</Text>
+            <Text style={styles.emptySub}>
+              Try searching with a different keyword.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setSearchQuery('')}
+              style={styles.primaryBtn}>
+              <Text style={styles.primaryBtnText}>Clear search</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <FlatList
+            data={filteredItems}
+            keyExtractor={item => item.id}
+            ItemSeparatorComponent={Separator}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={isRefreshing}
+                onRefresh={() => void refresh()}
+                tintColor={Colors.main}
+                colors={[Colors.main]}
+              />
+            }
+            renderItem={({item}) => (
+              <WishlistCard
+                item={item}
+                isBusy={busyIds.has(item.productId)}
+                isAdded={addedIds.has(item.productId)}
+                onRemove={productId => void removeItem(productId)}
+                onMoveToCart={productId => void moveToCart(productId)}
+              />
+            )}
+          />
+        )}
+      </View>
 
-                    <div className="wishlist-card-body">
-                      <div className="wishlist-card-top">
-                        <h2 className="wishlist-card-title">{item.title}</h2>
-                        <button
-                          type="button"
-                          className="wishlist-heart-btn"
-                          disabled={isBusy}
-                          onClick={() => void removeItem(item.productId)}
-                          aria-label={`Remove ${item.title} from wishlist`}
-                        >
-                          <img
-                            src={heartActiveSvg}
-                            alt=""
-                            className="wishlist-heart-img"
-                            width={50}
-                            height={50}
-                            aria-hidden="true"
-                          />
-                        </button>
-                      </div>
-
-                      <div className="wishlist-color-row">
-                        <img
-                          src={item.colorDotUrl}
-                          alt=""
-                          width={15}
-                          height={15}
-                          className="wishlist-color-dot"
-                          aria-hidden="true"
-                        />
-                        <span className="wishlist-color-label">{item.colorLabel}</span>
-                      </div>
-
-                      <div className="wishlist-card-bottom">
-                        <div className="wishlist-price-row">
-                          <span className="wishlist-price-current">
-                            {formatPrice(item.price, item.currency)}
-                          </span>
-                          {item.oldPrice !== undefined && item.oldPrice > item.price && (
-                            <span className="wishlist-price-old">
-                              {formatPrice(item.oldPrice, item.currency)}
-                            </span>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          className={`wishlist-add-btn${isAdded ? ' wishlist-add-btn--added' : ''}`}
-                          disabled={!item.inStock || isBusy}
-                          onClick={() => void moveToCart(item.productId)}
-                        >
-                          {isBusy ? (
-                            <span className="btn-spinner" aria-hidden="true" />
-                          ) : isAdded ? (
-                            'Added ✓'
-                          ) : (
-                            'Add to Cart'
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+      {toast && (
+        <View
+          accessibilityLiveRegion="polite"
+          style={[
+            styles.toast,
+            {
+              backgroundColor: toastBg,
+              bottom: 70 + insets.bottom,
+            },
+          ]}>
+          <Text style={styles.toastText} numberOfLines={2}>
+            {toast.message}
+          </Text>
+          {toast.undoItem && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={undoRemove}
+              style={styles.toastUndoBtn}>
+              <Text style={styles.toastUndoText}>Undo</Text>
+            </Pressable>
           )}
-        </main>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close notification"
+            hitSlop={8}
+            onPress={dismissToast}>
+            <Text style={styles.toastCloseText}>×</Text>
+          </Pressable>
+        </View>
+      )}
 
-        {toast && (
-          <div className={`wishlist-toast wishlist-toast--${toast.tone}`} role="status">
-            <span className="wishlist-toast-text">{toast.message}</span>
-            {toast.undoItem && (
-              <button type="button" className="wishlist-toast-undo" onClick={undoRemove}>
-                Undo
-              </button>
-            )}
-            <button
-              type="button"
-              className="wishlist-toast-close"
-              onClick={dismissToast}
-              aria-label="Close"
-            >
-              ×
-            </button>
-          </div>
-        )}
+      <View
+        style={[
+          styles.bottomNav,
+          {paddingBottom: insets.bottom, height: 56 + insets.bottom},
+        ]}>
+        {NAV_TABS.map(tab => {
+          const active = activeTab === tab.id;
+          return (
+            <Pressable
+              key={tab.id}
+              accessibilityRole="tab"
+              accessibilityLabel={tab.label}
+              accessibilityState={{selected: active}}
+              onPress={() => setActiveTab(tab.id)}
+              style={[styles.navItem, active && styles.navItemActive]}>
+              {renderNavIcon(tab.id, active)}
+            </Pressable>
+          );
+        })}
+      </View>
 
-        <nav className="wishlist-bottom-nav" aria-label="Bottom navigation">
-          <button
-            type="button"
-            className={`nav-item${activeTab === 'home' ? ' nav-item--active' : ''}`}
-            onClick={() => setActiveTab('home')}
-            aria-label="Home"
-            aria-current={activeTab === 'home' ? 'page' : undefined}
-          >
-            {activeTab === 'home' && (
-              <img src={navActiveBgSvg} alt="" className="nav-active-bg" width={40} height={40} />
-            )}
-            <img src={navHomeSvg} alt="" className="nav-icon" width={24} height={24} />
-          </button>
-
-          <button
-            type="button"
-            className={`nav-item${activeTab === 'categories' ? ' nav-item--active' : ''}`}
-            onClick={() => setActiveTab('categories')}
-            aria-label="Categories"
-            aria-current={activeTab === 'categories' ? 'page' : undefined}
-          >
-            {activeTab === 'categories' && (
-              <img src={navActiveBgSvg} alt="" className="nav-active-bg" width={40} height={40} />
-            )}
-            <img src={navCategorySvg} alt="" className="nav-icon" width={24} height={24} />
-          </button>
-
-          <button
-            type="button"
-            className={`nav-item${activeTab === 'wishlist' ? ' nav-item--active' : ''}`}
-            onClick={() => setActiveTab('wishlist')}
-            aria-label="Wishlist"
-            aria-current={activeTab === 'wishlist' ? 'page' : undefined}
-          >
-            {activeTab === 'wishlist' && (
-              <img src={navActiveBgSvg} alt="" className="nav-active-bg" width={40} height={40} />
-            )}
-            <img src={navHeartSvg} alt="" className="nav-icon nav-icon--heart" width={24} height={24} />
-          </button>
-
-          <button
-            type="button"
-            className={`nav-item${activeTab === 'account' ? ' nav-item--active' : ''}`}
-            onClick={() => setActiveTab('account')}
-            aria-label="Account"
-            aria-current={activeTab === 'account' ? 'page' : undefined}
-          >
-            {activeTab === 'account' && (
-              <img src={navActiveBgSvg} alt="" className="nav-active-bg" width={40} height={40} />
-            )}
-            <img src={navUserSvg} alt="" className="nav-icon" width={24} height={24} />
-          </button>
-        </nav>
-
-        {settingsOpen && (
-          <div className="modal-backdrop" onClick={() => setSettingsOpen(false)}>
-            <div
-              className="modal-sheet"
-              role="dialog"
-              aria-modal="true"
-              aria-label="API & Error Handling Settings"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="modal-head">
-                <h2>API &amp; Error Simulator</h2>
-                <button
-                  type="button"
-                  className="modal-close"
-                  onClick={() => setSettingsOpen(false)}
-                  aria-label="Close"
-                >
-                  ×
-                </button>
-              </div>
-
-              <div className="mode-toggle">
-                <button
-                  type="button"
-                  className={`mode-toggle-btn${draftMode === 'demo' ? ' mode-toggle-btn--active' : ''}`}
-                  onClick={() => setDraftMode('demo')}
-                >
-                  Demo Mock Data
-                </button>
-                <button
-                  type="button"
-                  className={`mode-toggle-btn${draftMode === 'live' ? ' mode-toggle-btn--active' : ''}`}
-                  onClick={() => setDraftMode('live')}
-                >
-                  Live Route API
-                </button>
-              </div>
-
-              {draftMode === 'demo' ? (
-                <div className="error-sim-list">
-                  {ERROR_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      className={`error-sim-option${draftError === opt.id ? ' error-sim-option--active' : ''}`}
-                      onClick={() => setDraftError(opt.id)}
-                    >
-                      <strong>{opt.label}</strong>
-                      <span>{opt.hint}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="live-api-box">
-                  <p className="live-api-note">
-                    Endpoint: <code>https://ecommerce.routemisr.com/api/v1/wishlist</code>
-                  </p>
-                  <label className="live-token-label">
-                    <span>Route JWT Token</span>
-                    <input
-                      type="text"
-                      value={draftToken}
-                      onChange={(e) => setDraftToken(e.target.value)}
-                      placeholder="Paste token from Route API login..."
-                    />
-                  </label>
-                </div>
-              )}
-
-              <button type="button" className="modal-apply-btn" onClick={applySettings}>
-                Apply &amp; Reload
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
+      <ApiSettingsModal
+        visible={settingsOpen}
+        draftMode={draftMode}
+        draftToken={draftToken}
+        draftError={draftError}
+        onChangeMode={setDraftMode}
+        onChangeToken={setDraftToken}
+        onChangeError={setDraftError}
+        onClose={() => setSettingsOpen(false)}
+        onApply={applySettings}
+      />
+    </View>
   );
 };
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: Colors.white,
+  },
+  header: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 12,
+    backgroundColor: Colors.white,
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 18,
+  },
+  modePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 26,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: Colors.pillDemoBorder,
+    backgroundColor: Colors.pillDemoBg,
+  },
+  modePillLive: {
+    backgroundColor: Colors.pillLiveBg,
+    borderColor: Colors.pillLiveBorder,
+  },
+  modeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  modePillText: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: Colors.main,
+  },
+  modePillTextLive: {
+    color: Colors.success,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+  },
+  searchBox: {
+    flex: 1,
+    height: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 18,
+    borderWidth: 1,
+    borderColor: Colors.main,
+    borderRadius: 25,
+    backgroundColor: Colors.white,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '300',
+    color: Colors.text,
+    paddingVertical: 0,
+  },
+  clearIcon: {
+    fontSize: 20,
+    color: Colors.textMuted,
+    paddingHorizontal: 4,
+  },
+  cartBtn: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cartBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -6,
+    minWidth: 17,
+    height: 17,
+    paddingHorizontal: 4,
+    borderRadius: 999,
+    backgroundColor: Colors.main,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cartBadgeText: {
+    color: Colors.white,
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  content: {
+    flex: 1,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+  },
+  skeletonList: {
+    gap: 24,
+  },
+  listContent: {
+    paddingBottom: 92,
+  },
+  listSeparator: {
+    height: 24,
+  },
+  errorPanel: {
+    marginTop: 28,
+    paddingVertical: 24,
+    paddingHorizontal: 18,
+    borderRadius: 15,
+    backgroundColor: Colors.errorBg,
+    borderWidth: 1,
+    borderColor: Colors.errorBorder,
+    alignItems: 'center',
+  },
+  errorBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: Colors.errorBadgeBg,
+    marginBottom: 10,
+  },
+  errorBadgeText: {
+    color: Colors.errorDark,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  errorTitle: {
+    fontSize: 17,
+    fontWeight: '600',
+    color: Colors.errorTitle,
+    marginBottom: 6,
+  },
+  errorMessage: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: Colors.errorDark,
+    textAlign: 'center',
+    marginBottom: 18,
+  },
+  errorActions: {
+    flexDirection: 'row',
+    gap: 10,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+  },
+  primaryBtn: {
+    height: 36,
+    paddingHorizontal: 22,
+    borderRadius: 15,
+    backgroundColor: Colors.main,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtnText: {
+    color: Colors.white,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  secondaryBtn: {
+    height: 36,
+    paddingHorizontal: 18,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+    backgroundColor: Colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryBtnText: {
+    color: Colors.main,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  emptyPanel: {
+    marginTop: 40,
+    paddingVertical: 36,
+    paddingHorizontal: 20,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: Colors.cardBorder,
+    backgroundColor: Colors.surfaceEmpty,
+    alignItems: 'center',
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '500',
+    color: Colors.text,
+    marginBottom: 6,
+    textAlign: 'center',
+  },
+  emptySub: {
+    fontSize: 13,
+    color: Colors.textMuted,
+    marginBottom: 18,
+    textAlign: 'center',
+  },
+  toast: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000000',
+        shadowOffset: {width: 0, height: 10},
+        shadowOpacity: 0.2,
+        shadowRadius: 14,
+      },
+      android: {
+        elevation: 8,
+      },
+    }),
+  },
+  toastText: {
+    flex: 1,
+    color: Colors.white,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  toastUndoBtn: {
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    borderRadius: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+  },
+  toastUndoText: {
+    color: Colors.white,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  toastCloseText: {
+    color: Colors.white,
+    fontSize: 19,
+    lineHeight: 20,
+    paddingHorizontal: 4,
+  },
+  bottomNav: {
+    backgroundColor: Colors.main,
+    borderTopLeftRadius: 15,
+    borderTopRightRadius: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+  },
+  navItem: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  navItemActive: {
+    backgroundColor: Colors.white,
+  },
+});

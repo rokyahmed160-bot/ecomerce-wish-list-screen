@@ -1,73 +1,57 @@
-# Route E-Commerce — Wishlist Screen
+# Route E-Commerce — Wishlist (React Native CLI)
 
-TypeScript + React implementation of the **Route E-Commerce App** Wishlist screen with **Clean Architecture**, **Route REST API integration**, **typed error handling**, and **unit tests**.
+Bare **React Native CLI** (Android & iOS) implementation of the **Route E-Commerce App** Wishlist screen with **Clean Architecture**, **Route REST API integration**, **typed error handling**, **SVG icons (`react-native-svg`)**, and **Jest unit tests**.
 
 ## Architecture
 
-Strict inward dependency flow: `presentation → domain ← data`
-
 ```text
 src/
+├── assets/                          # Product photos (.jpg)
 ├── domain/
-│   ├── entities/WishlistItem.ts         # Core product entity & price/discount helpers
-│   ├── errors/AppError.ts               # Typed AppError codes & user-friendly messages
-│   ├── result/Result.ts                 # Discriminated Result<T, E> union (no uncaught throws)
-│   ├── repositories/WishlistRepository.ts
-│   └── usecases/                        # Get, Add, Remove wishlist & AddToCart use cases
+│   ├── entities/WishlistItem.ts     # Core product entity
+│   ├── errors/AppError.ts           # Typed AppError codes & HTTP mapping
+│   └── repositories/WishlistRepository.ts
 ├── data/
-│   ├── models/WishlistApiDtos.ts        # Route REST API DTO contracts
-│   ├── mappers/WishlistMapper.ts        # Strict runtime validation & DTO -> Entity mapping
-│   ├── datasources/
-│   │   ├── WishlistDataSource.ts
-│   │   ├── WishlistApiDataSource.ts     # Fetch client with timeout, AbortController, HTTP mapping
-│   │   └── WishlistMockDataSource.ts    # Realistic demo data + error simulation
-│   ├── repositories/WishlistRepositoryImpl.ts
-│   └── __tests__/wishlist.test.ts       # Vitest unit tests
+│   ├── datasources/WishlistApiDataSource.ts # Demo mock + live Route API client
+│   └── repositories/WishlistRepositoryImpl.ts
 └── presentation/
-    ├── hooks/useWishlist.ts             # Loading/success/empty/error states, optimistic remove + rollback
-    ├── components/                      # Header, Card, Skeleton, Empty, Error, BottomNav, Modal, Toast
-    └── styles/wishlist.css              # Route E-Commerce palette (#004182, #06004F, Poppins)
+    ├── theme/colors.ts              # Route E-Commerce palette (#004182, #06004F)
+    ├── utils/formatPrice.ts
+    ├── hooks/useWishlist.ts         # Loading, refresh, optimistic remove + undo, move to cart
+    └── components/
+        ├── icons.tsx                # Inline Figma SVG icons via react-native-svg
+        ├── SkeletonCard.tsx         # Animated shimmer loading placeholder
+        ├── WishlistCard.tsx         # Product card with shadow heart & Add to Cart state
+        ├── ApiSettingsModal.tsx     # Bottom-sheet modal for Demo/Live API & error simulator
+        └── WishlistScreen.tsx       # Header, search, FlatList, states, toast, bottom nav
 ```
 
 ## Route E-Commerce API Endpoints
 
 Base URL: `https://ecommerce.routemisr.com/api/v1`
 
-| Action | Method & Path | Headers | Body |
-| --- | --- | --- | --- |
-| Get wishlist | `GET /wishlist` | `token: <JWT>` | — |
-| Add to wishlist | `POST /wishlist` | `token: <JWT>` | `{ "productId": "..." }` |
-| Remove from wishlist | `DELETE /wishlist/:productId` | `token: <JWT>` | — |
-| Add to cart | `POST /cart` | `token: <JWT>` | `{ "productId": "..." }` |
-
-## Error Handling Strategy
-
-- Every repository call returns `Promise<Result<T, AppError>>` — raw exceptions never leak to UI components.
-- Typed `AppErrorCode`: `NETWORK_ERROR`, `TIMEOUT_ERROR`, `UNAUTHORIZED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404), `VALIDATION_ERROR` (400/422), `SERVER_ERROR` (5xx), `PARSE_ERROR`, `ABORTED`, `UNKNOWN_ERROR`.
-- **Optimistic removal with rollback**: removing a wishlist item updates the UI immediately, offers an **Undo** toast, and restores the item at its exact previous index if the API call fails.
-- **Request cancellation & timeouts**: `AbortController` cancels stale loads on unmount/refresh and enforces a 10-second timeout per HTTP call.
-- **Runtime DTO validation**: malformed JSON or missing required fields (`_id`, `title`, valid `price`) become explicit `PARSE_ERROR` results.
+- `GET /wishlist` (header `token: <JWT>`)
+- `DELETE /wishlist/:productId` (header `token: <JWT>`)
+- `POST /cart` (header `token: <JWT>`, body `{ "productId": "..." }`)
 
 ## Running Locally
 
 ```bash
 npm install
-npm run dev       # Start dev server (default: Demo Mock Data mode)
-npm test          # Run unit tests (Vitest)
-npm run typecheck # Strict TypeScript check
-npm run build     # Production build
+npm start          # Start Metro bundler
+npm run android    # Build & run on Android emulator or device
+npm run ios        # Build & run on iOS simulator (macOS only)
+npm test           # Run Jest unit tests
+npx tsc --noEmit   # Strict TypeScript check
 ```
 
-### Switching to Live API
+> **Note:** On Windows, `android/local.properties` points directly to your local Android SDK (`%LOCALAPPDATA%\Android\Sdk`). Make sure an Android emulator is running or a USB device is connected before running `npm run android`.
 
-Copy `.env.example` to `.env` and set `VITE_ROUTE_API_TOKEN`, **or** click the **Demo API** pill in the app header to paste your JWT token and switch to **Live Route API**.
+## Features
 
-### Demo Video Recording Checklist
-
-Open the running app at `http://localhost:5173` and record your screen demonstrating:
-1. Initial shimmer skeleton loading into the wishlist items.
-2. Search filtering (type `"nike"` or `"sony"`, then clear search).
-3. Clicking **Add to Cart** (loading spinner → green **Added** confirmation → header cart badge increments).
-4. Clicking the heart icon to remove an item → **Undo** toast restores it.
-5. Clicking the **Demo API** pill → selecting **500 Server error** → **Apply & Reload** to demonstrate the typed `SERVER_ERROR` state with technical details & **Try Again**.
-6. Switching back to **No error (Healthy)** or **Live Route API** (with empty token to demonstrate `401 Unauthorized`).
+- Initial animated skeleton loading state into wishlist cards.
+- Live search filtering (title or color label) with clear button.
+- Pull-to-refresh (`RefreshControl`).
+- Optimistic remove from wishlist with **Undo** toast & automatic rollback on server error.
+- **Add to Cart** spinner → green **Added ✓** confirmation → header cart badge increment.
+- Tap the **Demo API** pill in the header to simulate `500 Server Error`, `401 Unauthorized`, `404 Not Found`, `Network Offline`, `Rollback on Delete`, or switch to **Live Route API** with your JWT token.
